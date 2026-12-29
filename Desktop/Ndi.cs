@@ -6,6 +6,7 @@ using System.Collections.Generic;
 static unsafe class Ndi
 {
     const string Lib="Processing.NDI.Lib.x64.dll";
+    struct Finder { public byte ShowLocal; public nint Groups,ExtraIPs; }
     public struct Source { public nint Name,Url; }
     public struct Options { public Source Input; public int Color,Bandwidth; public byte Fields; public nint Name; }
     public struct Output { public nint Name,Groups; public byte Video,Audio; }
@@ -22,7 +23,7 @@ static unsafe class Ndi
     }
     [DllImport(Lib)] static extern byte NDIlib_initialize();
     [DllImport(Lib)] public static extern void NDIlib_destroy();
-    [DllImport(Lib)] static extern nint NDIlib_find_create_v2(nint config);
+    [DllImport(Lib)] static extern nint NDIlib_find_create_v2(ref Finder config);
     [DllImport(Lib)] static extern nint NDIlib_find_get_current_sources(nint finder,out uint count);
     [DllImport(Lib)] public static extern void NDIlib_find_destroy(nint finder);
     [DllImport(Lib)] static extern nint NDIlib_recv_create_v3(ref Options config);
@@ -37,7 +38,8 @@ static unsafe class Ndi
     {
         string root=Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
         foreach(string? dir in new[]{AppContext.BaseDirectory,Environment.GetEnvironmentVariable("NDI_RUNTIME_DIR_V6"),
-            Path.Combine(root,@"NDI\NDI 6 Runtime\v6"),Path.Combine(root,@"NDI\NDI 6 SDK\Bin\x64"),
+            Path.Combine(root,@"NDI\NDI 6 Runtime\v6"),Path.Combine(root,@"NDI\NDI 6 Runtime"),
+            Path.Combine(Environment.GetEnvironmentVariable("NDI_SDK_DIR_V6") ?? Path.Combine(root,@"NDI\NDI 6 SDK"),@"Bin\x64"),Path.Combine(root,@"NDI\NDI 6 SDK\Bin\x64"),
             Path.Combine(root,@"NDI\NDI 6 SDK\Redist\x64")})
         {
             if(dir!=null && NativeLibrary.TryLoad(Path.Combine(dir,Lib),out var handle)){
@@ -46,7 +48,8 @@ static unsafe class Ndi
             }
         }
         if(NDIlib_initialize()==0) throw new Exception("NDI initialization failed");
-        return NDIlib_find_create_v2(0);
+        var config=new Finder{ShowLocal=1};
+        return NDIlib_find_create_v2(ref config);
     }
     public static List<string> Sources(nint finder)
     {

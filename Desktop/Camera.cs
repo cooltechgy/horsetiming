@@ -21,7 +21,7 @@ class Edge
 
 class Camera : StackPanel
 {
-    public ComboBox Sources=new(){MinWidth=200,Margin=new Thickness(0,6,0,8)};
+    public ComboBox Sources=new(){Foreground=Brushes.Black,Background=Brushes.White,MinWidth=200,Margin=new Thickness(0,6,0,8)};
     public Slider Threshold=new(){Minimum=1,Maximum=100,Value=15,Width=125,VerticalAlignment=VerticalAlignment.Center};
     public WriteableBitmap Picture=new(640,360,96,96,PixelFormats.Bgr32,null);
     public long Last=-10000;
@@ -46,7 +46,15 @@ class Camera : StackPanel
         var bar=new DockPanel();
         DockPanel.SetDock(Threshold,Dock.Right);
         bar.Children.Add(Threshold);bar.Children.Add(title);
-        Children.Add(bar);Children.Add(Sources);
+        Children.Add(bar);
+        var controls=new DockPanel();
+        var clear=new Button{Content="Disconnect",Margin=new Thickness(5,6,0,8),Padding=new Thickness(8,4,8,4)};
+        clear.Click+=(_,_)=>Sources.SelectedIndex=-1;
+        Sources.IsEnabledChanged+=(_,_)=>clear.IsEnabled=Sources.IsEnabled;
+        DockPanel.SetDock(clear,Dock.Right);
+        controls.Children.Add(clear);
+        controls.Children.Add(Sources);
+        Children.Add(controls);
         Screen.Children.Add(new Image{Source=Picture});
         Screen.Children.Add(region);
         Children.Add(new Viewbox{Child=Screen});

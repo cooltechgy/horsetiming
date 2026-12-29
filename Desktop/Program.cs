@@ -33,6 +33,8 @@ class Desk : Window
     string folder="";
     int offset,minMs,raceNo;
     long sent=-100;
+    readonly TextBlock discovery=new(){Foreground=Brushes.LightSkyBlue,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(6)};
+    long nextScan;
     nint finder,tx;
     bool auto,wasVisible;
     public Desk(){
@@ -44,7 +46,7 @@ class Desk : Window
         void Row(UIElement item){DockPanel.SetDock(item,Dock.Top);body.Children.Add(item);}
         Row(new TextBlock{Text="GHR    /    RACE TIMING                                      PROVISIONAL",Foreground=Brushes.Gold,FontWeight=FontWeights.Bold});
         Row(clock);
-        Row(settings);
+        Row(settings);Row(discovery);
         void Field(string label,TextBox value){
             settings.Children.Add(new TextBlock{Text=label,VerticalAlignment=VerticalAlignment.Center});
             value.Width=65;value.Margin=new Thickness(8);value.Padding=new Thickness(5);
@@ -80,12 +82,13 @@ class Desk : Window
         Loaded+=(_,_)=>{
             try{
                 finder=Ndi.Init();
-                tx=Ndi.Open("GHR Race Timer",true);
-                status.Text="Discovering NDI sources…";
-                var wait=new DispatcherTimer{Interval=TimeSpan.FromSeconds(3)};
-                wait.Tick+=(_,_)=>{wait.Stop();if(mode==Mode.Idle && gate.Sources.SelectedIndex<0 && finish.Sources.SelectedIndex<0)Guard(Scan);};
-                wait.Start();
-            }catch(Exception ex){status.Text="Manual mode. Install NDI 6 Runtime and restart. "+ex.Message;}
+                if(finder==0)throw new Exception("Runtime loaded but source discovery could not start.");
+                Scan();
+            }catch(Exception ex){discovery.Text="NDI input unavailable • "+ex.Message;}
+            if(finder!=0){
+                try{tx=Ndi.Open("GHR Race Timer",true);}
+                catch(Exception ex){status.Text="Timer output unavailable • "+ex.Message;}
+            }
             show.IsEnabled=tx!=0;
             timer.Tick+=(_,_)=>Guard(Tick);
             timer.Start();
@@ -102,10 +105,20 @@ class Desk : Window
         catch(Exception ex){status.Text=ex.Message;if(mode!=Mode.Idle)mode=Mode.Ended;show.IsChecked=false;}
     }
     void Scan(){
-        if(finder==0){status.Text="NDI unavailable. Manual timing available.";return;}
+        nextScan=watch.ElapsedMilliseconds+2000;
+        if(finder==0)return;
         var names=Ndi.Sources(finder);
-        gate.Sources.ItemsSource=names;finish.Sources.ItemsSource=names;
-        status.Text=$"{names.Count} NDI sources. Select both feeds or leave both blank for manual timing.";
+        foreach(var camera in new[]{gate,finish}){
+            var list=camera.Sources;
+            if(list.IsDropDownOpen)continue;
+            for(int i=list.Items.Count-1;i>=0;i--){
+                if(i!=list.SelectedIndex && !names.Contains((string)list.Items[i]))list.Items.RemoveAt(i);
+            }
+            foreach(var name in names)if(!list.Items.Contains(name))list.Items.Add(name);
+        }
+        discovery.Text=names.Count==0
+            ? "NDI loaded • No sources yet. Scanning every 2 seconds. Check the vMix feed in NDI Studio Monitor."
+            : $"NDI loaded • {names.Count} sources • Choose gate and finish below. Selected feeds stay connected during scans.";
     }
     void Arm(){
         if(mode!=Mode.Idle)return;
@@ -144,6 +157,7 @@ class Desk : Window
     }
     void Tick(){
         long now=watch.ElapsedMilliseconds;
+        if(mode==Mode.Idle && finder!=0 && now>=nextScan)Scan();
         bool a=gate.Poll(now),b=finish.Poll(now);
         if(auto && (mode==Mode.Armed || mode==Mode.Running)){
             if(!Live(now)){
