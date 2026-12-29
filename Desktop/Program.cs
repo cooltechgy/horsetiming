@@ -1,0 +1,174 @@
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Globalization;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+
+class Desk : Window
+{
+    [STAThread]
+    public static int Main(string[] args){
+        if(Array.IndexOf(args,"--test")>=0)return Race.Test();
+        return new Application().Run(new Desk());
+    }
+    enum Mode { Idle, Armed, Running, Ended }
+    Mode mode;
+    readonly Camera gate=new(false), finish=new(true);
+    readonly Stopwatch watch=Stopwatch.StartNew();
+    readonly DispatcherTimer timer=new(){Interval=TimeSpan.FromMilliseconds(15)};
+    readonly TextBlock clock=new(){FontSize=38,FontFamily=new FontFamily("Consolas"),Foreground=Brushes.Aquamarine};
+    readonly TextBlock status=new(){TextWrapping=TextWrapping.Wrap,Margin=new Thickness(6)};
+    readonly TextBox number=new(){Text="1"}, delay=new(){Text="0"}, minimum=new(){Text="30"};
+    readonly CheckBox show=new(){Content="Send timer",Foreground=Brushes.White,VerticalAlignment=VerticalAlignment.Center};
+    readonly StackPanel settings=new(){Orientation=Orientation.Horizontal};
+    readonly ListBox log=new(){Background=Brushes.Transparent,Foreground=Brushes.White,BorderThickness=new Thickness(0)};
+    readonly byte[] output=new byte[1920*1080*4];
+    readonly RenderTargetBitmap card=new(520,120,96,96,PixelFormats.Pbgra32);
+    readonly string root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),"HorseTiming");
+    Race race=new();
+    string folder="";
+    int offset,minMs,raceNo;
+    long sent=-100;
+    nint finder,tx;
+    bool auto,wasVisible;
+    public Desk(){
+        Title="HorseTiming   •   Guyana Horse Racing";
+        Width=1180;Height=825;MinWidth=960;MinHeight=670;
+        Background=new SolidColorBrush(Color.FromRgb(13,25,41));Foreground=Brushes.White;FontSize=14;
+        var body=new DockPanel{Margin=new Thickness(16)};
+        Content=new ScrollViewer{Content=body,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
+        void Row(UIElement item){DockPanel.SetDock(item,Dock.Top);body.Children.Add(item);}
+        Row(new TextBlock{Text="GHR    /    RACE TIMING                                      PROVISIONAL",Foreground=Brushes.Gold,FontWeight=FontWeights.Bold});
+        Row(clock);
+        Row(settings);
+        void Field(string label,TextBox value){
+            settings.Children.Add(new TextBlock{Text=label,VerticalAlignment=VerticalAlignment.Center});
+            value.Width=65;value.Margin=new Thickness(8);value.Padding=new Thickness(5);
+            settings.Children.Add(value);
+        }
+        Field("Race",number);Field("Finish delay (ms)",delay);Field("Minimum (s)",minimum);
+        void ButtonFor(Panel panel,string label,Action action){
+            var b=new Button{Content=label,Padding=new Thickness(14,9,14,9),Margin=new Thickness(4),
+                Background=Brushes.LightCyan,Foreground=Brushes.MidnightBlue,FontWeight=FontWeights.Bold};
+            b.Click+=(_,_)=>Guard(action);panel.Children.Add(b);
+        }
+        ButtonFor(settings,"Refresh NDI",Scan);
+        var feeds=new Grid();
+        feeds.ColumnDefinitions.Add(new());feeds.ColumnDefinitions.Add(new());
+        Grid.SetColumn(finish,1);feeds.Children.Add(gate);feeds.Children.Add(finish);Row(feeds);
+        var controls=new WrapPanel();
+        ButtonFor(controls,"Arm",Arm);
+        ButtonFor(controls,"Manual start",()=>{
+            if(mode==Mode.Idle)Arm();
+            if(mode==Mode.Armed)Start(watch.ElapsedMilliseconds,"Manual start");
+        });
+        ButtonFor(controls,"Mark finish",()=>Mark(watch.ElapsedMilliseconds,false));
+        ButtonFor(controls,"End",()=>{if(mode==Mode.Running)mode=Mode.Ended;});
+        ButtonFor(controls,"Reset",()=>{
+            if(mode==Mode.Running && MessageBox.Show("Stop timing and reset?","Race",MessageBoxButton.YesNo)!=MessageBoxResult.Yes)return;
+            mode=Mode.Idle;race=new();log.Items.Clear();show.IsChecked=false;
+            settings.IsEnabled=gate.Sources.IsEnabled=finish.Sources.IsEnabled=gate.Screen.IsEnabled=finish.Screen.IsEnabled=true;
+            status.Text="Ready";
+        });
+        ButtonFor(controls,"Results",()=>{Directory.CreateDirectory(root);Process.Start(new ProcessStartInfo(root){UseShellExecute=true});});
+        controls.Children.Add(show);Row(controls);Row(status);
+        log.Height=140;body.Children.Add(log);
+        Loaded+=(_,_)=>{
+            try{
+                finder=Ndi.Init();
+                tx=Ndi.Open("GHR Race Timer",true);
+                status.Text="Discovering NDI sources…";
+                var wait=new DispatcherTimer{Interval=TimeSpan.FromSeconds(3)};
+                wait.Tick+=(_,_)=>{wait.Stop();if(mode==Mode.Idle && gate.Sources.SelectedIndex<0 && finish.Sources.SelectedIndex<0)Guard(Scan);};
+                wait.Start();
+            }catch(Exception ex){status.Text="Manual mode. Install NDI 6 Runtime and restart. "+ex.Message;}
+            show.IsEnabled=tx!=0;
+            timer.Tick+=(_,_)=>Guard(Tick);
+            timer.Start();
+        };
+        Closed+=(_,_)=>{
+            timer.Stop();gate.CloseFeed();finish.CloseFeed();
+            if(tx!=0)Ndi.NDIlib_send_destroy(tx);
+            if(finder!=0)Ndi.NDIlib_find_destroy(finder);
+            if(tx!=0 || finder!=0)Ndi.NDIlib_destroy();
+        };
+    }
+    void Guard(Action action){
+        try{action();}
+        catch(Exception ex){status.Text=ex.Message;if(mode!=Mode.Idle)mode=Mode.Ended;show.IsChecked=false;}
+    }
+    void Scan(){
+        if(finder==0){status.Text="NDI unavailable. Manual timing available.";return;}
+        var names=Ndi.Sources(finder);
+        gate.Sources.ItemsSource=names;finish.Sources.ItemsSource=names;
+        status.Text=$"{names.Count} NDI sources. Select both feeds or leave both blank for manual timing.";
+    }
+    void Arm(){
+        if(mode!=Mode.Idle)return;
+        if(!int.TryParse(number.Text,out raceNo)||raceNo<1||!int.TryParse(delay.Text,out offset)||offset is <-60000 or >60000 ||
+           !int.TryParse(minimum.Text,out int sec)||sec is <0 or >86400)
+            throw new Exception("Enter a positive race number, delay within ±60000 ms and minimum 0–86400 seconds.");
+        minMs=sec*1000;
+        auto=gate.Sources.SelectedIndex>=0 || finish.Sources.SelectedIndex>=0;
+        if(auto && !Live(watch.ElapsedMilliseconds))throw new Exception("Wait for both camera previews to show LIVE.");
+        folder=Path.Combine(root,$"{DateTime.Now:yyyyMMdd-HHmmss-fff}-Race-{raceNo}");
+        Directory.CreateDirectory(folder);
+        File.WriteAllText(Path.Combine(folder,"events.csv"),"Event,ElapsedMs,MarkNumber\r\n");
+        gate.Sample();finish.Sample();mode=Mode.Armed;
+        settings.IsEnabled=false;
+        gate.Sources.IsEnabled=finish.Sources.IsEnabled=gate.Screen.IsEnabled=finish.Screen.IsEnabled=false;
+        status.Text=auto?"Armed • Watching gate":"Manual mode • Press Manual start";
+    }
+    bool Live(long now)=>now-gate.Last<500 && now-finish.Last<500;
+    void Save(string kind,long elapsed,Camera camera){
+        string entry=$"{kind},{elapsed},{race.Marks.Count}";
+        File.AppendAllText(Path.Combine(folder,"events.csv"),entry+"\r\n");
+        log.Items.Insert(0,$"{kind}     {Race.Format(elapsed)}");
+        if(!auto || watch.ElapsedMilliseconds-camera.Last>=500)return;
+        var jpeg=new JpegBitmapEncoder();
+        jpeg.Frames.Add(BitmapFrame.Create(camera.Picture));
+        using var file=File.Create(Path.Combine(folder,$"{kind}-{elapsed}.jpg"));
+        jpeg.Save(file);
+    }
+    void Start(long time,string kind){
+        race.Start=time;mode=Mode.Running;status.Text="Timing • First mark freezes the displayed time";
+        Save(kind,0,gate);
+    }
+    void Mark(long time,bool detected){
+        if(mode==Mode.Running && race.Mark(time,detected?offset:0))
+            Save(detected?"Crossing":"Manual finish",race.Marks[^1],finish);
+    }
+    void Tick(){
+        long now=watch.ElapsedMilliseconds;
+        bool a=gate.Poll(now),b=finish.Poll(now);
+        if(auto && (mode==Mode.Armed || mode==Mode.Running)){
+            if(!Live(now)){
+                mode=Mode.Ended;show.IsChecked=false;status.Text="Signal lost • Review results and reset";
+            }else if(mode==Mode.Armed && a && gate.Trigger())Start(gate.Detector.First,"Gate");
+            else if(mode==Mode.Running && b && now-race.Start-offset>=minMs && finish.Trigger())Mark(finish.Detector.First,true);
+        }
+        string time=Race.Format(race.Marks.Count>0?race.Marks[0]:mode==Mode.Running?now-race.Start:0);
+        clock.Text=$"{time}    {mode}    {race.Marks.Count} marks";
+        if(tx==0 || now-sent<33)return;
+        sent=now;
+        bool visible=show.IsChecked==true && (mode==Mode.Running || race.Marks.Count>0);
+        if(visible || wasVisible)Array.Clear(output);
+        if(visible){
+            var visual=new DrawingVisual();
+            using(var dc=visual.RenderOpen()){
+                dc.DrawRectangle(Background,null,new Rect(0,0,520,120));
+                void Draw(string s,int y,int size,Brush color)=>dc.DrawText(new FormattedText(s,CultureInfo.InvariantCulture,
+                    System.Windows.FlowDirection.LeftToRight,new Typeface("Consolas"),size,color,1),new Point(18,y));
+                Draw($"RACE {raceNo}   PROVISIONAL",5,26,Brushes.Gold);
+                Draw(time,34,64,Brushes.White);
+            }
+            card.Clear();card.Render(visual);
+            card.CopyPixels(new Int32Rect(0,0,520,120),output,7680,(64*1920+1330)*4);
+        }
+        wasVisible=visible;Ndi.Send(tx,output);
+    }
+}
