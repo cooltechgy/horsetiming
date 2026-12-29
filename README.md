@@ -1,5 +1,7 @@
 # HorseTiming • Windows x64
 
+**Camera tracking** • Open [HorseTracker](Tracker/README.md) for live NDI and recorded car or horse tracking. Run Build-Tracker.cmd to publish it separately.
+
 Open HorseTiming.sln with Visual Studio 2022 17.8+ and .NET desktop development for .NET 8, then press F5. Or double-click Build.cmd with the .NET 8 x64 SDK installed. It publishes and tests publish/HorseTiming.exe. No CMake or OpenCV installation is needed.
 
 [Windows builds](https://github.com/cooltechgy/horsetiming/actions/workflows/windows.yml) publish a self-contained HorseTiming-Windows-x64 artifact after a successful run. Extract before running. The NDI library is external. Use the installed NDI 6 SDK or NDI 6 runtime on the machine with vMix. The app checks NDI_RUNTIME_DIR_V6 and standard SDK folders for Processing.NDI.Lib.x64.dll. Restart after installing. Without NDI, leave both feeds blank for manual timing.

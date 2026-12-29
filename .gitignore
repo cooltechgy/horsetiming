@@ -3,3 +3,4 @@ obj/
 .vs/
 build/
 publish/
+Tracker/yolox_tiny.onnx

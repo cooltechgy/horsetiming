@@ -2,7 +2,7 @@ name: HorseTiming Windows
 on:
   push:
     branches: [main]
-    paths: ['Desktop/**', 'HorseTiming.sln', '.github/workflows/windows.yml']
+    paths: ['Tracker/**', 'Desktop/**', 'HorseTiming.sln', '.github/workflows/windows.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -25,3 +25,16 @@ jobs:
           name: HorseTiming-Windows-x64
           path: publish/HorseTiming.exe
           if-no-files-found: error
+      - run: dotnet publish Tracker/HorseTracker.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o tracking
+      - shell: pwsh
+        run: |
+          $app = Start-Process .\tracking\HorseTracker.exe -ArgumentList '--test' -Wait -PassThru
+          if ($app.ExitCode -ne 0) { throw 'Tracker test failed' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HorseTracker-Windows-x64
+          path: |
+            tracking/HorseTracker.exe
+            tracking/yolox_tiny.onnx
+            tracking/README.md
+            tracking/YOLOX-LICENSE.txt
