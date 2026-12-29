@@ -1,31 +1,17 @@
-# HorseTiming | GHR broadcast prototype
+# HorseTiming • Windows x64
 
-Windows x64 console + OpenCV preview. Reads two fixed NDI camera feeds and sends a transparent 1080p BGRA timer named GHR Race Timer. Local operation only.
+Open HorseTiming.sln with Visual Studio 2022 17.8+ and .NET desktop development for .NET 8, then press F5. Or double-click Build.cmd with the .NET 8 x64 SDK installed. It publishes and tests publish/HorseTiming.exe. No CMake or OpenCV installation is needed.
 
-## Build
-
-Install Visual Studio 2022 Desktop development with C++, CMake, OpenCV 4 Windows x64 and the NDI 6 SDK and runtime. Adjust these example paths in Developer Command Prompt. Include the folders containing the OpenCV and NDI runtime DLLs on PATH.
-
-```bat
-set "NDI_SDK_DIR=C:\Program Files\NDI\NDI 6 SDK"
-set "PATH=C:\opencv\build\x64\vc16\bin;%NDI_SDK_DIR%\Bin\x64;%PATH%"
-cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DOpenCV_DIR=C:/opencv/build
-cmake --build build --config Release
-ctest --test-dir build -C Release
-build\Release\HorseTiming.exe
-```
+[Windows builds](https://github.com/cooltechgy/horsetiming/actions/workflows/windows.yml) publish a self-contained HorseTiming-Windows-x64 artifact after a successful run. Extract before running. The NDI library is external. Use the installed NDI 6 SDK or NDI 6 runtime on the machine with vMix. The app checks NDI_RUNTIME_DIR_V6 and standard SDK folders for Processing.NDI.Lib.x64.dll. Restart after installing. Without NDI, leave both feeds blank for manual timing.
 
 ## Rehearsal
 
-1. Enable camera NDI outputs in vMix. For recorded tests route aligned recordings to separate NDI outputs. Keep both feeds running. Add GHR Race Timer as an NDI overlay input.
-2. Enter five space-separated numbers when prompted. Example `0 1 3 80 45` selects gate source 0, finish source 1, race 3, subtracts 80 ms of extra finish latency and ignores automatic crossings for the first 45 seconds. Restart to change race or inputs. Use a shared flash or clock in both feeds to measure relative latency. Positive means finish arrives later.
-3. Focus preview and use lowercase keys. Press G and drag over closed gate doors, then Enter. Press F and draw a narrow vertical strip at the finish covering muzzle height, then Enter. Use fixed cameras and stable lighting. Avoid spectators and banners.
-4. A captures both reference images. Arm with empty finish and closed gate. Sliders control percent of changed pixels required, minimum 1%. Two consecutive processed samples confirm a change. The first sample sets the time. O toggles overlay visibility.
-5. S manually starts an armed race. M logs an additional manual mark using operator clock time. First mark freezes the displayed time. E ends detection. R clears state and hides output. Q exits. Each arm creates a race folder in the working directory with CSV and preview JPEGs for confirmed events. Images show confirmation frames.
-6. Compare against manually reviewed footage before broadcast. Test signal loss, false triggers and camera latency on site.
+1. Enable two independent fixed camera feeds in vMix. Refresh NDI, choose gate and finish, wait for both LIVE indicators. Use synchronized recordings via NDI to rehearse.
+2. Drag over closed doors on the left and a narrow vertical strip at muzzle height on the right. Sliders set the percentage of changed pixels needed. Arm only with an empty finish and stationary cameras.
+3. Set race number, extra finish latency in milliseconds (positive is subtracted from automatic results) and minimum race seconds. Measure the camera offset with a shared visible event. Arm captures the reference images.
+4. Send timer enables the provisional graphic on GHR Race Timer. Add that NDI source in vMix. Manual start overrides the gate. Mark finish records an immediate manual mark regardless of minimum time. The first mark freezes the display while subsequent marks are logged. End stops detection. Reset clears the screen and keeps files.
+5. Results opens Documents/HorseTiming. Each session has a CSV and camera confirmation JPEGs when available. Loss of signal stops automatic timing.
 
-## Limits
+Motion triggers require two processed samples. Camera motion, occlusion, people and shadows can create missed or duplicate marks. This does not identify horses or noses. Timing uses local arrival times with processing and network jitter. Review against footage before broadcast. Unsuitable for official placing.
 
-This is motion detection against a static reference. A crossing means the strip changed. It cannot distinguish horses from people, detect noses or identify saddle numbers. Overlapping horses can merge, gaps can produce duplicate marks, and camera movement can trigger false starts. A switched program feed is unsuitable. Receive timestamps include network jitter and the preview may skip frames. Milliseconds indicate display resolution only. Use provisional times only. No official photo finish, SQL sync or direct MP4 decoder.
-
-On Linux CMake builds only the timing logic tests.
+The original C++ files remain at repository root for backup. See [legacy instructions](legacy/Cpp.md).
