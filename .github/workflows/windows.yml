@@ -1,0 +1,27 @@
+name: HorseTiming Windows
+on:
+  push:
+    branches: [main]
+    paths: ['Desktop/**', 'HorseTiming.sln', '.github/workflows/windows.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - run: dotnet build HorseTiming.sln -c Release
+      - run: dotnet publish Desktop/HorseTiming.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o publish
+      - shell: pwsh
+        run: |
+          $app = Start-Process .\publish\HorseTiming.exe -ArgumentList '--test' -Wait -PassThru
+          if ($app.ExitCode -ne 0) { throw 'Self-test failed' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HorseTiming-Windows-x64
+          path: publish/HorseTiming.exe
+          if-no-files-found: error
