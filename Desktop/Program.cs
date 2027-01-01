@@ -12,7 +12,7 @@ class Desk : Window
 {
     [STAThread]
     public static int Main(string[] args){
-        if(Array.IndexOf(args,"--test")>=0)return Race.Test();
+        if(Array.IndexOf(args,"--test")>=0)return GateState.Test() is int rc && rc!=0 ? rc : Race.Test();
         return new Application().Run(new Desk());
     }
     enum Mode { Idle, Armed, Running, Ended }
@@ -37,6 +37,25 @@ class Desk : Window
     long nextScan;
     nint finder,tx;
     bool auto,wasVisible;
+    GateLink? link;
+    GateState signal=new();
+    readonly TextBlock radioInfo=new(){VerticalAlignment=VerticalAlignment.Center,Foreground=Brushes.Gold};
+    readonly ComboBox ports=new(){Width=95,Margin=new Thickness(5),VerticalAlignment=VerticalAlignment.Center};
+    readonly TextBox lag=new(){Text="0",Width=52,Padding=new Thickness(4),VerticalAlignment=VerticalAlignment.Center};
+    readonly StackPanel radio=new(){Orientation=Orientation.Horizontal};
+    int compensation;
+    void Wireless(long now){
+        if(link==null)return;
+        while(link.Read(out var msg)){
+            long? start=signal.Accept(msg.line,msg.at,compensation);
+            if(start.HasValue && mode==Mode.Armed && now-msg.at<500 && link.Error==null && (!auto||Live(now)))
+                Start(start.Value,"Wireless gate");
+        }
+        radioInfo.Text=link.Error??(signal.Fresh(now)?signal.Display:"Waiting for gate signal");
+        if(mode==Mode.Armed && (!signal.Ready(now)||link.Error!=null)){
+            mode=Mode.Ended;status.Text="Wireless gate disarmed • Check link and reset";
+        }
+    }
     public Desk(){
         Title="HorseTiming   •   Guyana Horse Racing";
         Width=1180;Height=825;MinWidth=960;MinHeight=670;
@@ -59,6 +78,27 @@ class Desk : Window
             b.Click+=(_,_)=>Guard(action);panel.Children.Add(b);
         }
         ButtonFor(settings,"Refresh NDI",Scan);
+        Row(radio);
+        radio.Children.Add(new TextBlock{Text="Wireless gate",VerticalAlignment=VerticalAlignment.Center});
+        radio.Children.Add(ports);
+        void RefreshPorts(){
+            ports.ItemsSource=System.IO.Ports.SerialPort.GetPortNames();
+            if(ports.Items.Count>0)ports.SelectedIndex=0;
+        }
+        ports.DropDownOpened+=(_,_)=>{if(link==null)Guard(RefreshPorts);};
+        Guard(RefreshPorts);
+        var connect=new Button{Content="Connect USB",Padding=new Thickness(12,6,12,6),Margin=new Thickness(4)};
+        connect.Click+=(_,_)=>Guard(()=>{
+            if(link!=null){
+                link.Dispose();link=null;ports.IsEnabled=true;connect.Content="Connect USB";radioInfo.Text="";return;
+            }
+            if(ports.SelectedItem is not string port)throw new Exception("Select the receiver COM port.");
+            signal=new();link=new GateLink(port,watch);ports.IsEnabled=false;connect.Content="Disconnect USB";
+            status.Text="Wireless gate replaces gate video. Select only the finish feed or mark manually.";
+        });
+        radio.Children.Add(connect);
+        radio.Children.Add(new TextBlock{Text="  Start lag (ms)  ",VerticalAlignment=VerticalAlignment.Center});
+        radio.Children.Add(lag);radioInfo.Margin=new Thickness(10,0,0,0);radio.Children.Add(radioInfo);
         var feeds=new Grid();
         feeds.ColumnDefinitions.Add(new());feeds.ColumnDefinitions.Add(new());
         Grid.SetColumn(finish,1);feeds.Children.Add(gate);feeds.Children.Add(finish);Row(feeds);
@@ -73,7 +113,7 @@ class Desk : Window
         ButtonFor(controls,"Reset",()=>{
             if(mode==Mode.Running && MessageBox.Show("Stop timing and reset?","Race",MessageBoxButton.YesNo)!=MessageBoxResult.Yes)return;
             mode=Mode.Idle;race=new();log.Items.Clear();show.IsChecked=false;
-            settings.IsEnabled=gate.Sources.IsEnabled=finish.Sources.IsEnabled=gate.Screen.IsEnabled=finish.Screen.IsEnabled=true;
+            radio.IsEnabled=settings.IsEnabled=gate.Sources.IsEnabled=finish.Sources.IsEnabled=gate.Screen.IsEnabled=finish.Screen.IsEnabled=true;
             status.Text="Ready";
         });
         ButtonFor(controls,"Results",()=>{Directory.CreateDirectory(root);Process.Start(new ProcessStartInfo(root){UseShellExecute=true});});
@@ -94,7 +134,7 @@ class Desk : Window
             timer.Start();
         };
         Closed+=(_,_)=>{
-            timer.Stop();gate.CloseFeed();finish.CloseFeed();
+            timer.Stop();link?.Dispose();gate.CloseFeed();finish.CloseFeed();
             if(tx!=0)Ndi.NDIlib_send_destroy(tx);
             if(finder!=0)Ndi.NDIlib_find_destroy(finder);
             if(tx!=0 || finder!=0)Ndi.NDIlib_destroy();
@@ -126,17 +166,23 @@ class Desk : Window
            !int.TryParse(minimum.Text,out int sec)||sec is <0 or >86400)
             throw new Exception("Enter a positive race number, delay within ±60000 ms and minimum 0–86400 seconds.");
         minMs=sec*1000;
-        auto=gate.Sources.SelectedIndex>=0 || finish.Sources.SelectedIndex>=0;
-        if(auto && !Live(watch.ElapsedMilliseconds))throw new Exception("Wait for both camera previews to show LIVE.");
+        if(link!=null){
+            if(!int.TryParse(lag.Text,out compensation)||compensation is <0 or >500)
+                throw new Exception("Enter measured radio delay from 0 to 500 ms.");
+            if(link.Error!=null || !signal.Arm(watch.ElapsedMilliseconds))
+                throw new Exception("Wireless start needs a live link and a closed gate.");
+        }
+        auto=(link==null && gate.Sources.SelectedIndex>=0) || finish.Sources.SelectedIndex>=0;
+        if(auto && !Live(watch.ElapsedMilliseconds))throw new Exception(link==null?"Wait for both camera previews to show LIVE.":"Waiting for finish camera.");
         folder=Path.Combine(root,$"{DateTime.Now:yyyyMMdd-HHmmss-fff}-Race-{raceNo}");
         Directory.CreateDirectory(folder);
         File.WriteAllText(Path.Combine(folder,"events.csv"),"Event,ElapsedMs,MarkNumber\r\n");
         gate.Sample();finish.Sample();mode=Mode.Armed;
-        settings.IsEnabled=false;
+        radio.IsEnabled=settings.IsEnabled=false;
         gate.Sources.IsEnabled=finish.Sources.IsEnabled=gate.Screen.IsEnabled=finish.Screen.IsEnabled=false;
-        status.Text=auto?"Armed • Watching gate":"Manual mode • Press Manual start";
+        status.Text=link!=null?"Armed • Waiting for wireless gate":auto?"Armed • Watching gate":"Manual mode • Press Manual start";
     }
-    bool Live(long now)=>now-gate.Last<500 && now-finish.Last<500;
+    bool Live(long now)=>(link!=null || now-gate.Last<500) && now-finish.Last<500;
     void Save(string kind,long elapsed,Camera camera){
         string entry=$"{kind},{elapsed},{race.Marks.Count}";
         File.AppendAllText(Path.Combine(folder,"events.csv"),entry+"\r\n");
@@ -159,10 +205,11 @@ class Desk : Window
         long now=watch.ElapsedMilliseconds;
         if(mode==Mode.Idle && finder!=0 && now>=nextScan)Scan();
         bool a=gate.Poll(now),b=finish.Poll(now);
+        Wireless(now);
         if(auto && (mode==Mode.Armed || mode==Mode.Running)){
             if(!Live(now)){
                 mode=Mode.Ended;show.IsChecked=false;status.Text="Signal lost • Review results and reset";
-            }else if(mode==Mode.Armed && a && gate.Trigger())Start(gate.Detector.First,"Gate");
+            }else if(mode==Mode.Armed && link==null && a && gate.Trigger())Start(gate.Detector.First,"Gate");
             else if(mode==Mode.Running && b && now-race.Start-offset>=minMs && finish.Trigger())Mark(finish.Detector.First,true);
         }
         string time=Race.Format(race.Marks.Count>0?race.Marks[0]:mode==Mode.Running?now-race.Start:0);

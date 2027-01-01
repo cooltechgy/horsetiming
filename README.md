@@ -1,5 +1,7 @@
 # HorseTiming • Windows x64
 
+**Wireless gate** • See [setup, sensor wiring and bench tests](Gate/README.md) for the optional USB start receiver.
+
 **Camera tracking** • Open [HorseTracker](Tracker/README.md) for live NDI and recorded car or horse tracking. Run Build-Tracker.cmd to publish it separately.
 
 Open HorseTiming.sln with Visual Studio 2022 17.8+ and .NET desktop development for .NET 8, then press F5. Or double-click Build.cmd with the .NET 8 x64 SDK installed. It publishes and tests publish/HorseTiming.exe. No CMake or OpenCV installation is needed.

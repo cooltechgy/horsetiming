@@ -4,3 +4,4 @@ obj/
 build/
 publish/
 Tracker/yolox_tiny.onnx
+Gate/.pio/
